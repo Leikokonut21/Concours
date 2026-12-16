@@ -1,0 +1,44 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mes concours</title><style>
+:root{color-scheme:light dark}body{font:16px/1.45 system-ui,sans-serif;max-width:640px;margin:auto;padding:16px}
+input,button{font:inherit;padding:8px 12px;border-radius:10px;border:1px solid #888}select{font:inherit;padding:6px;border-radius:10px}input{width:100%;box-sizing:border-box}
+button{background:none;color:inherit;margin:10px 6px 0 0}button.on{background:#b4233c;color:#fff;border-color:#b4233c}
+li{margin:14px 0}small{opacity:.7}</style></head><body><h1>Mes concours</h1>
+<input id="q" type="search" placeholder="Rechercher (Dofus, PS5, livre…)"><div id="tabs"></div><p><label>Trier : <select id="tri"><option value="proche">Fin la plus proche</option><option value="loin">Fin la plus lointaine</option><option value="sur">Fiabilité la plus haute</option><option value="doute">Fiabilité la plus basse</option></select></label></p><p id="etat"><small>Chargement…</small></p><p><small>La note sur 100 est une estimation automatique, pas une garantie.</small></p><ul id="liste"></ul>
+<script>
+let D=[],onglet="Avec date";
+const norm=t=>t.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
+const jour=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+function rendre(){
+  const mots=norm(q.value).split(/\s+/).filter(Boolean);
+  const ok=D.filter(c=>(!c.fin||c.fin>=jour())&&mots.every(m=>norm(c.titre+" "+c.url).includes(m)));
+  tabs.textContent="";
+  for(const nom of ["Avec date","Sans date"]){
+    const n=ok.filter(c=>(nom=="Avec date")==!!c.fin).length,b=document.createElement("button");
+    b.textContent=nom+" ("+n+")";b.className=nom==onglet?"on":"";b.onclick=()=>{onglet=nom;rendre()};tabs.append(b);
+  }
+  const l=ok.filter(c=>(onglet=="Avec date")==!!c.fin);
+  const sc=c=>c.score??50;
+  l.sort((a,b)=>tri.value=="sur"?sc(b)-sc(a):tri.value=="doute"?sc(a)-sc(b):
+    a.fin?(tri.value=="loin"?-1:1)*a.fin.localeCompare(b.fin):b.ajout.localeCompare(a.ajout));
+  liste.textContent="";
+  for(const c of l){
+    if(!/^https?:\/\//.test(c.url))continue;
+    const li=document.createElement("li"),a=document.createElement("a"),s=document.createElement("small");
+    a.href=c.url;a.textContent=c.titre;a.target="_blank";a.rel="noopener";
+    s.textContent=c.fin?"Fin le "+c.fin.split("-").reverse().join("/"):"Date à vérifier";
+    const n=document.createElement("b");n.textContent=sc(c)+"/100";n.title="Fiabilité estimée";
+    n.style.cssText="float:right;margin-left:10px;color:"+(sc(c)>=70?"#2e9e4f":sc(c)>=45?"#d98200":"#d33");
+    li.append(n,a,document.createElement("br"),s);
+    if(c.raisons&&c.raisons.length){const d=document.createElement("details"),m=document.createElement("summary"),r=document.createElement("small");
+      m.textContent="Pourquoi cette note ?";r.textContent=c.raisons.join(" · ");d.append(m,r);li.append(d);}liste.append(li);
+  }
+  etat.textContent=l.length?"":"Aucun concours ici.";
+}
+function charger(){
+  const user=location.hostname.split(".")[0],repo=location.pathname.split("/")[1];
+  fetch(`https://raw.githubusercontent.com/${user}/${repo}/main/concours.json?t=${Date.now()}`)
+    .then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{D=j;rendre()})
+    .catch(()=>{etat.textContent="Liste pas encore disponible : lance le bot une première fois."});
+}
+q.oninput=rendre;tri.onchange=rendre;charger();setInterval(charger,300000);
+</script></body></html>
