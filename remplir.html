@@ -1,0 +1,40 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bouton Remplir</title><style>
+:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:560px;margin:auto;padding:16px}
+input{font:inherit;width:100%;box-sizing:border-box;padding:8px;margin:4px 0 10px;border-radius:10px;border:1px solid #888}
+#bm{display:inline-block;padding:10px 16px;background:#b4233c;color:#fff;border-radius:10px;text-decoration:none}</style></head><body>
+<h1>Bouton « Remplir »</h1>
+<p>Ce que tu tapes ici reste dans ton navigateur : rien n'est envoyé ni enregistré sur GitHub. Laisse vide ce que tu ne veux pas remplir.</p>
+<form onsubmit="return false">
+<label>Prénom<input id="prenom" autocomplete="given-name"></label>
+<label>Nom<input id="nom" autocomplete="family-name"></label>
+<label>Mail<input id="mail" type="email" autocomplete="email"></label>
+<label>Téléphone<input id="tel" type="tel" autocomplete="tel"></label>
+<label>Adresse<input id="adresse" autocomplete="street-address"></label>
+<label>Code postal<input id="cp" autocomplete="postal-code"></label>
+<label>Ville<input id="ville" autocomplete="address-level2"></label>
+</form>
+<p>Glisse ce bouton dans ta barre de favoris (Ctrl+Maj+B pour l'afficher) :</p>
+<p><a id="bm" href="#" onclick="alert('Glisse-moi dans la barre de favoris, ne clique pas ici.');return false">✍️ Remplir</a></p>
+<p>Ensuite, sur la page d'un concours, clique sur ce favori. Il remplit les cases vides. <b>Il ne coche rien et n'envoie rien</b> : tu vérifies et tu valides.</p>
+<script>
+// Fonction copiée dans le favori.
+function remplir(v){
+  const regles=[["prenom",/prenom|first.?name|given|fname/],["mail",/e.?-?mail|courriel/],["tel",/t[e]l(ephone)?\b|phone|mobile|portable/],
+    ["cp",/code.?postal|postal|zip|\bcp\b/],["ville",/ville|city|commune|locality|level2/],["adresse",/adresse|address|\brue\b|street/],
+    ["nom",/(^|[^a-z])nom([^a-z]|$)|last.?name|family|surname|lname/]];
+  let n=0;
+  for(const e of document.querySelectorAll("input,textarea")){
+    if(e.value||e.disabled||e.readOnly||!e.getClientRects().length||!["text","email","tel","textarea","search",""].includes(e.type==="textarea"?"textarea":e.type))continue;
+    const d=[e.name,e.id,e.placeholder,e.autocomplete,e.getAttribute("aria-label"),...[...(e.labels||[])].map(l=>l.textContent)].join(" | ").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+    const k=e.type==="email"?"mail":e.type==="tel"?"tel":(regles.find(r=>r[1].test(d))||[])[0];
+    if(!k||!v[k])continue;
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),"value").set.call(e,v[k]);
+    e.dispatchEvent(new Event("input",{bubbles:true}));e.dispatchEvent(new Event("change",{bubbles:true}));n++;
+  }
+  alert(n?n+" case(s) remplie(s). Vérifie, puis valide toi-même.":"Aucune case reconnue sur cette page.");
+}
+const champs=["prenom","nom","mail","tel","adresse","cp","ville"];
+function maj(){const v={};for(const k of champs)v[k]=document.getElementById(k).value.trim();
+  bm.href="javascript:"+encodeURIComponent("("+remplir+")("+JSON.stringify(v)+")");}
+for(const k of champs)document.getElementById(k).oninput=maj;maj();
+</script></body></html>

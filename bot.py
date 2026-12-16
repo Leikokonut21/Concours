@@ -315,14 +315,53 @@ def sur_inscription(texte):
                           r"rempli(?:r|ssez) (?:le|ce|un) formulaire", t))
 
 
+def alertes_reglement(texte):
+    """Clauses à connaître avant de participer. Recherche par mots : peut en rater."""
+    t = sans_accents(texte.replace("\u2019", "'"))
+    alertes = []
+    auto = r"(?:automatis\w+|robots?\b|logiciels?|scripts?\b)"
+    if any(re.search(auto, p) and re.search(r"interdi|exclu|disqualifi|nul|prohib|fraud|proscri", p)
+           for p in re.split(r"(?<=[.;!?])\s+", t)):
+        alertes.append("⚠️ participation automatisée interdite")
+    if re.search(r"partenaires? commercia|offres de (?:nos|ses) partenaires|transmises? a (?:des tiers|(?:nos|ses) partenaires)", t):
+        alertes.append("⚠️ partage possible de tes données")
+    return alertes
+
+
+def lire_reglement(url, page):
+    """Suit le lien « règlement » de la fiche et renvoie les mentions à afficher."""
+    for href, ancre in re.findall(r"""(?is)<a\b[^>]*?href=["']([^"']+)["'][^>]*>(.*?)</a>""", page):
+        if "reglement" not in sans_accents(href + " " + ancre):
+            continue
+        lien_r = urllib.parse.urljoin(url, html.unescape(href)).split("#")[0]
+        if not lien_r.startswith("http") or lien_r == url:
+            continue
+        try:
+            if not autorise(lien_r):
+                break
+            brut = telecharger(lien_r)
+        except Exception as e:
+            print("Règlement illisible", lien_r, e)
+            break
+        if brut.startswith("%PDF") or lien_r.lower().endswith(".pdf"):
+            return ["📄 règlement en PDF : à lire toi-même"]
+        brut = re.sub(r"(?is)<(script|style|nav|header|footer)\b.*?</\1>", " ", brut)
+        texte = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", brut)).split())
+        if len(texte) < 1500:  # trop court pour être un règlement complet
+            break
+        return alertes_reglement(texte) or ["📄 règlement lu : rien de repéré"]
+    return ["📄 règlement non lu"]
+
+
 def verifier(url, titre):
     """Renvoie (à envoyer ?, date limite, (note, raisons))."""
     p = urllib.parse.urlsplit(url)
-    texte = page = entete = ""
+    texte = page = entete = page_brute = ""
     if autorise(url):
         page = telecharger(url)
         entete = page
         page = re.sub(r"(?is)<(script|style|nav|header|footer)\b.*?</\1>", " ", page)
+        page_brute = page
         texte = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
     titre = titre_lisible(titre, url, entete)
     fin = date_limite(url) or date_limite(titre) or date_limite(texte)
@@ -331,6 +370,8 @@ def verifier(url, titre):
     score, raisons = fiabilite(url, texte, fin)
     if sur_inscription(texte):
         raisons.append(INSCRIPTION)
+    mentions = lire_reglement(url, page_brute) if page_brute else ["📄 règlement non lu"]
+    raisons += mentions + [a for a in alertes_reglement(texte) if a not in mentions]
     if fin is None:
         return GARDER_SANS_DATE, fin, (score, raisons), titre
     return fin >= datetime.date.today(), fin, (score, raisons), titre
@@ -421,7 +462,7 @@ def rappel_avent(liste, maintenant=None):
         json.dump(jour, f)
 
 
-VERSION = 3  # à augmenter quand le calcul des notes change
+VERSION = 4  # à augmenter quand le calcul des notes change
 
 
 def recalculer(liste):
