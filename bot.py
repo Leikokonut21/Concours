@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 
 # Mots à repérer (sans accents, en minuscules). Ajoute ou retire ce que tu veux.
 MOTS = [
+        "facebook",
         # voyages et séjours
         "billet d avion", "billets d avion", "croisiere", "camping", "hotel", "week end", "weekend",
         "sejour linguistique", "angleterre", "londres",
@@ -24,6 +25,7 @@ MOTS = [
 # Pages lues : (adresse, forme des liens de concours, tout garder ?).
 # "True" : la page est déjà classée par thème, pas besoin de filtrer par mots.
 PAGES = [
+    ("https://www.ledemondujeu.com/concours-facebook-1.html", r"-jusqu-au-.+\.php$", True),
     ("https://www.lepiratedujeu.com/", r"/concours/", False),
     ("https://bonsplansmania.fr/categorie/concours", r"/article/", False),
     ("https://www.concours-du-net.com/concours-high-tech-multimedia",
@@ -270,8 +272,9 @@ def fiabilite(url, texte, fin):
         raisons.append("fiche d'un site de recensement")
     else:
         raisons.append("site non répertorié")
+    prudent = sans_mises_en_garde(t)
     for motif, points, raison in BONUS + ALERTES:
-        if re.search(motif, t):
+        if re.search(motif, prudent if points < 0 else t):
             score += points
             raisons.append(raison)
     if fin:
@@ -294,17 +297,19 @@ def fiabilite(url, texte, fin):
 def verifier(url, titre):
     """Renvoie (à envoyer ?, date limite, (note, raisons))."""
     p = urllib.parse.urlsplit(url)
-    texte = ""
+    texte = page = entete = ""
     if autorise(url):
         page = telecharger(url)
+        entete = page
         page = re.sub(r"(?is)<(script|style|nav|header|footer)\b.*?</\1>", " ", page)
         texte = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
+    titre = titre_lisible(titre, url, entete)
     fin = date_limite(url) or date_limite(titre) or date_limite(texte)
     if payant(titre + " " + texte):
-        return False, fin, (0, [])
+        return False, fin, (0, []), titre
     if fin is None:
-        return GARDER_SANS_DATE, fin, fiabilite(url, texte, fin)
-    return fin >= datetime.date.today(), fin, fiabilite(url, texte, fin)
+        return GARDER_SANS_DATE, fin, fiabilite(url, texte, fin), titre
+    return fin >= datetime.date.today(), fin, fiabilite(url, texte, fin), titre
 
 
 def enregistrer(liste, vus):
@@ -313,7 +318,7 @@ def enregistrer(liste, vus):
     # On retire les concours terminés, et ceux sans date au bout de 30 jours.
     liste[:] = [c for c in liste
                 if (c["fin"] >= aujourdhui.isoformat() if c["fin"] else c["ajout"] >= limite)]
-    for nom, contenu in ((MEMOIRE, vus[-3000:]), (LISTE, liste)):
+    for nom, contenu in ((MEMOIRE, vus[-20000:]), (LISTE, liste)):
         with open(nom, "w", encoding="utf-8") as f:
             json.dump(contenu, f, ensure_ascii=False)
 
@@ -328,8 +333,46 @@ def discord(message):
     data = json.dumps({"content": message[:2000], "allowed_mentions": {"parse": []}}).encode()
     req = urllib.request.Request(os.environ["DISCORD_WEBHOOK"], data=data,
                                  headers={"Content-Type": "application/json", "User-Agent": AGENT})
-    urllib.request.urlopen(req, timeout=30).read()
+    for essai in range(5):
+        try:
+            urllib.request.urlopen(req, timeout=30).read()
+            break
+        except urllib.error.HTTPError as e:
+            if e.code != 429 or essai == 4:
+                raise
+            time.sleep(float(e.headers.get("Retry-After") or 5))
     time.sleep(1)  # Discord limite le rythme d'envoi
+
+
+def envoyer_groupes(blocs):
+    """Envoie les alertes par paquets : 10 concours et 2000 caractères au plus par message."""
+    paquet = []
+    for bloc in blocs:
+        if paquet and (len(paquet) == 10 or len("\n".join(paquet + [bloc])) > 2000):
+            discord("\n".join(paquet))
+            paquet = []
+        paquet.append(bloc)
+    if paquet:
+        discord("\n".join(paquet))
+
+
+# Avertissements des sites (« ne demande jamais de coordonnées bancaires ») : pas des alertes.
+MISE_EN_GARDE = r"ne (?:vous )?(?:demande|demandera|communiquez|donnez|payez|envoyez)\w* jamais"
+
+
+def sans_mises_en_garde(t):
+    return " ".join(p for p in re.split(r"(?<=[.!?])\s+", t) if not re.search(MISE_EN_GARDE, p))
+
+
+def titre_lisible(titre, url, page):
+    """Remplace « Voir le concours » par le titre de la fiche, sinon par son adresse."""
+    if not re.fullmatch(r"\W*(voir|voir le concours|voir le jeu|participer|je participe|en savoir plus|lire la suite)\W*",
+                        sans_accents(titre).strip()):
+        return titre
+    m = re.search(r"(?is)<h1[^>]*>(.*?)</h1>", page) or re.search(r"(?is)<title[^>]*>(.*?)</title>", page)
+    trouve = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", m.group(1))).split()) if m else ""
+    slug = url.rstrip("/").split("/")[-1].removesuffix(".html").removesuffix(".php")
+    return (trouve or slug.replace("-", " "))[:150]
 
 
 def rappel_avent(liste, maintenant=None):
@@ -354,29 +397,49 @@ def rappel_avent(liste, maintenant=None):
         json.dump(jour, f)
 
 
+VERSION = 2  # à augmenter quand le calcul des notes change
+
+
+def recalculer(liste):
+    """Corrige les titres et les notes enregistrés par une ancienne version."""
+    for c in liste:
+        if c.get("v") == VERSION:
+            continue
+        try:
+            _, fin, (score, raisons), titre = verifier(c["url"], c["titre"])
+        except Exception as e:
+            print("Recalcul impossible", c["url"], e)
+            continue
+        if raisons:
+            c.update(score=score, raisons=raisons, titre=titre, v=VERSION,
+                     fin=fin.isoformat() if fin else c["fin"])
+
+
 def main():
     vus = json.load(open(MEMOIRE)) if os.path.exists(MEMOIRE) else []
     liste = json.load(open(LISTE, encoding="utf-8")) if os.path.exists(LISTE) else []
+    recalculer(liste)
     deja = set(vus)
-    nouveaux = [(u, t) for u, t in collecter().items() if u not in deja]
-    envoyes = 0
-    # Par passage : 40 fiches vérifiées et 10 alertes au maximum, le reste ensuite.
-    for url, titre in nouveaux[:40]:
+    blocs = []
+    for url, titre in collecter().items():
+        if url in deja:
+            continue
         try:
-            garder, fin, (score, raisons) = verifier(url, titre)
+            garder, fin, (score, raisons), titre = verifier(url, titre)
         except Exception as e:
             print("Fiche illisible", url, e)
             continue
         if garder:
             quand = f"fin le {fin:%d/%m/%Y}" if fin else "❓ SANS DATE : à vérifier"
-            discord(f"🎁 {lien(titre, url)}\n{quand} · fiabilité {score}/100")
-            envoyes += 1
-            liste.append({"url": url, "titre": titre, "score": score, "raisons": raisons, "fin": fin.isoformat() if fin else None,
-                          "ajout": datetime.date.today().isoformat()})
+            blocs.append(f"🎁 {lien(titre, url)}\n{quand} · fiabilité {score}/100")
+            liste.append({"url": url, "titre": titre, "score": score, "raisons": raisons,
+                          "fin": fin.isoformat() if fin else None,
+                          "ajout": datetime.date.today().isoformat(), "v": VERSION})
         vus.append(url)
-        enregistrer(liste, vus)
-        if envoyes == 10:
-            break
+        time.sleep(0.5)  # on ménage les sites
+    print(len(blocs), "nouveau(x) concours")
+    envoyer_groupes(blocs)
+    # Enregistré après l'envoi : si Discord échoue, le prochain passage réessaie.
     enregistrer(liste, vus)
     rappel_avent(liste)
 

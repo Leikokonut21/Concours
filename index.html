@@ -8,18 +8,20 @@ li{margin:14px 0}small{opacity:.7}</style></head><body><h1>Mes concours</h1>
 let D=[],onglet="Avec date";
 const norm=t=>t.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 const jour=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const AVENT="🎄 Calendriers de l'Avent";
+const categorie=c=>/\bl?avent\b/.test(norm(c.titre+" "+c.url).replace(/’/g," "))?AVENT:c.fin?"Avec date":"Sans date";
 function rendre(){
   const mots=norm(q.value).split(/\s+/).filter(Boolean);
   const ok=D.filter(c=>(!c.fin||c.fin>=jour())&&mots.every(m=>norm(c.titre+" "+c.url).includes(m)));
   tabs.textContent="";
-  for(const nom of ["Avec date","Sans date"]){
-    const n=ok.filter(c=>(nom=="Avec date")==!!c.fin).length,b=document.createElement("button");
+  for(const nom of ["Avec date","Sans date",AVENT]){
+    const n=ok.filter(c=>categorie(c)==nom).length,b=document.createElement("button");
     b.textContent=nom+" ("+n+")";b.className=nom==onglet?"on":"";b.onclick=()=>{onglet=nom;rendre()};tabs.append(b);
   }
-  const l=ok.filter(c=>(onglet=="Avec date")==!!c.fin);
+  const l=ok.filter(c=>categorie(c)==onglet);
   const sc=c=>c.score??50;
   l.sort((a,b)=>tri.value=="sur"?sc(b)-sc(a):tri.value=="doute"?sc(a)-sc(b):
-    a.fin?(tri.value=="loin"?-1:1)*a.fin.localeCompare(b.fin):b.ajout.localeCompare(a.ajout));
+    a.fin&&b.fin?(tri.value=="loin"?-1:1)*a.fin.localeCompare(b.fin):a.fin?-1:b.fin?1:b.ajout.localeCompare(a.ajout));
   liste.textContent="";
   for(const c of l){
     if(!/^https?:\/\//.test(c.url))continue;
