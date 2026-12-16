@@ -294,6 +294,27 @@ def fiabilite(url, texte, fin):
     return max(0, min(plafond, score)), raisons
 
 
+INSCRIPTION = "📝 inscription par formulaire"
+
+
+def exige_amis(texte):
+    """Vrai si le concours demande d'identifier (taguer) des amis."""
+    t = sans_accents(texte.replace("\u2019", "'"))
+    return bool(re.search(r"\btag(?:ue|uer|uez|ge|ger|gez|guer|guez)\b|"
+                          r"\b(?:identifie[rz]?|mentionne[rz]?|invite[rz]?)\b(?: [\w()'+-]+){0,3}? "
+                          r"(?:ami|personne|proche|pote|copain)", t))
+
+
+def sur_inscription(texte):
+    """Vrai si on participe en remplissant un formulaire."""
+    t = sans_accents(texte.replace("\u2019", "'"))
+    principe = re.search(r"\bprincipe\b(.{0,160})", t)  # fiches du Démon du Jeu
+    if principe:
+        return bool(re.search(r"coordonnees|formulaire|inscri|enregistre", re.split(r"je m'inscris|je me connecte|\bconditions\b", principe.group(1))[0]))
+    return bool(re.search(r"(?:laissez|inscrivez|saisissez) vos coordonnees|formulaire de (?:participation|jeu)|"
+                          r"rempli(?:r|ssez) (?:le|ce|un) formulaire", t))
+
+
 def verifier(url, titre):
     """Renvoie (à envoyer ?, date limite, (note, raisons))."""
     p = urllib.parse.urlsplit(url)
@@ -305,11 +326,14 @@ def verifier(url, titre):
         texte = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
     titre = titre_lisible(titre, url, entete)
     fin = date_limite(url) or date_limite(titre) or date_limite(texte)
-    if payant(titre + " " + texte):
+    if payant(titre + " " + texte) or exige_amis(titre + " " + texte):
         return False, fin, (0, []), titre
+    score, raisons = fiabilite(url, texte, fin)
+    if sur_inscription(texte):
+        raisons.append(INSCRIPTION)
     if fin is None:
-        return GARDER_SANS_DATE, fin, fiabilite(url, texte, fin), titre
-    return fin >= datetime.date.today(), fin, fiabilite(url, texte, fin), titre
+        return GARDER_SANS_DATE, fin, (score, raisons), titre
+    return fin >= datetime.date.today(), fin, (score, raisons), titre
 
 
 def enregistrer(liste, vus):
@@ -397,12 +421,12 @@ def rappel_avent(liste, maintenant=None):
         json.dump(jour, f)
 
 
-VERSION = 2  # à augmenter quand le calcul des notes change
+VERSION = 3  # à augmenter quand le calcul des notes change
 
 
 def recalculer(liste):
-    """Corrige les titres et les notes enregistrés par une ancienne version."""
-    for c in liste:
+    """Revérifie les concours enregistrés par une ancienne version."""
+    for c in list(liste):
         if c.get("v") == VERSION:
             continue
         try:
@@ -410,7 +434,10 @@ def recalculer(liste):
         except Exception as e:
             print("Recalcul impossible", c["url"], e)
             continue
-        if raisons:
+        time.sleep(0.5)
+        if not raisons:  # payant, ou demande d'identifier des amis
+            liste.remove(c)
+        else:
             c.update(score=score, raisons=raisons, titre=titre, v=VERSION,
                      fin=fin.isoformat() if fin else c["fin"])
 
@@ -431,7 +458,7 @@ def main():
             continue
         if garder:
             quand = f"fin le {fin:%d/%m/%Y}" if fin else "❓ SANS DATE : à vérifier"
-            blocs.append(f"🎁 {lien(titre, url)}\n{quand} · fiabilité {score}/100")
+            blocs.append(f"{'📝' if INSCRIPTION in raisons else '🎁'} {lien(titre, url)}\n{quand} · fiabilité {score}/100")
             liste.append({"url": url, "titre": titre, "score": score, "raisons": raisons,
                           "fin": fin.isoformat() if fin else None,
                           "ajout": datetime.date.today().isoformat(), "v": VERSION})
