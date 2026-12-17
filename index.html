@@ -3,7 +3,7 @@
 input,button{font:inherit;padding:8px 12px;border-radius:10px;border:1px solid #888}select{font:inherit;padding:6px;border-radius:10px}input{width:100%;box-sizing:border-box}
 button{background:none;color:inherit;margin:10px 6px 0 0}button.on{background:#b4233c;color:#fff;border-color:#b4233c}
 li{margin:14px 0}li.vu a{opacity:.55}label.sup{display:block;font-size:14px;margin-top:4px}label.sup input{width:auto}small{opacity:.7}</style></head><body><h1>Mes concours</h1><p><a href="remplir.html">✍️ Installer le bouton « Remplir »</a></p>
-<input id="q" type="search" placeholder="Rechercher (Dofus, PS5, livre…)"><div id="tabs"></div><p><label>Trier : <select id="tri"><option value="proche">Fin la plus proche</option><option value="loin">Fin la plus lointaine</option><option value="sur">Fiabilité la plus haute</option><option value="doute">Fiabilité la plus basse</option></select></label> <label>Afficher : <select id="vue"><option value="tous">Tous</option><option value="nonvus">Non consultés</option><option value="vus">Consultés</option><option value="suppr">Supprimés</option></select></label></p><p id="etat"><small>Chargement…</small></p><p><small>La note sur 100 est une estimation automatique, pas une garantie.</small></p><ul id="liste"></ul>
+<input id="q" type="search" placeholder="Rechercher (Dofus, PS5, livre…)"><div id="tabs"></div><p><label>Trier : <select id="tri"><option value="proche">Fin la plus proche</option><option value="loin">Fin la plus lointaine</option><option value="sur">Fiabilité la plus haute</option><option value="doute">Fiabilité la plus basse</option></select></label> <label>Afficher : <select id="vue"><option value="tous">À faire</option><option value="vus">Consultés</option><option value="suppr">Supprimés</option></select></label></p><p id="etat"><small>Chargement…</small></p><p><small>La note sur 100 est une estimation automatique, pas une garantie.</small></p><ul id="liste"></ul>
 <script>
 let D=[],onglet="📝 Formulaires";
 // Gardé dans ce navigateur uniquement.
@@ -11,7 +11,11 @@ const lire=k=>{try{return new Set(JSON.parse(localStorage.getItem(k))||[])}catch
 const vus=lire("concours-vus"),suppr=lire("concours-suppr");
 const garder=(k,s)=>{try{localStorage.setItem(k,JSON.stringify([...s]))}catch(e){}};
 const inscrit=c=>(c.raisons||[]).some(r=>r.startsWith("📝"));
-const visible=c=>vue.value=="suppr"?suppr.has(c.url):!suppr.has(c.url)&&(vue.value!="vus"||vus.has(c.url))&&(vue.value!="nonvus"||!vus.has(c.url));
+// Un concours ouvert quitte la liste. Un calendrier de l'Avent revient le lendemain.
+const estAvent=c=>/\bl?avent\b/.test(norm(c.titre+" "+c.url).replace(/’/g," "));
+let joues={};try{joues=JSON.parse(localStorage.getItem("concours-avent-joues"))||{}}catch(e){}
+const fait=c=>estAvent(c)?joues[c.url]==jour():vus.has(c.url);
+const visible=c=>vue.value=="suppr"?suppr.has(c.url):!suppr.has(c.url)&&(vue.value=="vus"?fait(c):!fait(c));
 const norm=t=>t.normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase();
 const jour=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const AVENT="🎄 Calendriers de l'Avent";
@@ -40,8 +44,8 @@ function rendre(){
     li.append(n,a,document.createElement("br"),s);
     const infos=(c.raisons||[]).filter(r=>r.startsWith("⚠️")||r.startsWith("📄"));
     if(infos.length){const i=document.createElement("small");i.textContent=infos.join(" · ");i.style.display="block";li.append(i);}
-    if(vus.has(c.url)){li.className="vu";s.textContent+=" · ✓ Consulté";}
-    a.onclick=a.onauxclick=()=>{vus.add(c.url);garder("concours-vus",vus);setTimeout(rendre,100)};
+    if(fait(c)){li.className="vu";s.textContent+=" · ✓ Consulté";}
+    a.onclick=a.onauxclick=()=>{vus.add(c.url);garder("concours-vus",vus);if(estAvent(c)){joues[c.url]=jour();try{localStorage.setItem("concours-avent-joues",JSON.stringify(joues))}catch(e){}}setTimeout(rendre,100)};
     const l2=document.createElement("label"),box=document.createElement("input");l2.className="sup";box.type="checkbox";box.checked=suppr.has(c.url);
     box.onchange=()=>{box.checked?suppr.add(c.url):suppr.delete(c.url);garder("concours-suppr",suppr);rendre()};
     l2.append(box,box.checked?" Supprimé (décoche pour le remettre)":" Supprimer");li.append(l2);
